@@ -160,6 +160,8 @@
   }
   .card::before { left: -3px }
   .card::after { right: -3px }
+  /* Keep the visible face above the edge slices in WebKit transition snapshots. */
+  .face:not([inert]) { z-index: 1 }
   .face {
     grid-area: 1 / 1;
     position: relative;
@@ -657,20 +659,7 @@
     border-radius: 50%; background: #20b581; margin-right: 6px;
     box-shadow: 0 0 0 3px #20b58118;
   }
-  #motion[hidden] { display: none }
-  #motion:not([hidden]) {
-    position: fixed;
-    z-index: 3;
-    top: calc(14px + env(safe-area-inset-top));
-    left: max(14px, env(safe-area-inset-left));
-    padding: 0 14px;
-    min-height: 40px;
-    color: var(--ink);
-    background: var(--card);
-    border-color: var(--border);
-    box-shadow: var(--button-depth);
-  }
-  @media (prefers-reduced-motion: no-preference) {
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
     .tilt.tracking {
       transform: translateZ(-3px) rotateX(var(--pitch)) rotateY(var(--yaw));
       transition-duration: .14s;
@@ -710,7 +699,7 @@
   /* Keep the controls and card in the same scrolling coordinate system. */
   @media (max-width: 620px) {
     body { position: relative; padding-top: calc(116px + env(safe-area-inset-top)); padding-bottom: 40px }
-    body::before, #motion:not([hidden]) { position: absolute }
+    body::before { position: absolute }
     :root { --lamp-right: max(10px, env(safe-area-inset-right)) }
     .lamp { position: absolute; --length: 34px }
     .chain { height: calc(100% - 41px + min(32px, var(--pull, 0px))) }
@@ -769,7 +758,6 @@
   </button>
   <span role="tooltip" id="cord-hint">Pull to switch theme</span>
   </div>
-<button id="motion" type="button" hidden>Enable tilt</button>
 <main>
 <div class="tilt">
 <div class="card">
@@ -1413,55 +1401,6 @@
   frame.addEventListener('pointercancel', endPointerTilt);
   window.addEventListener('blur', resetTilt);
   canTilt.addEventListener('change', resetTilt);
-
-  const mobileTilt = matchMedia('(pointer: coarse) and (prefers-reduced-motion: no-preference)');
-  const motionButton = document.querySelector('#motion');
-  const orientation = window.DeviceOrientationEvent;
-  let permission = orientation?.requestPermission ? 'prompt' : 'granted';
-  let neutral = null;
-
-  function calibrate() {
-    neutral = null;
-    resetTilt();
-  }
-
-  function followPhone({ beta, gamma }) {
-    if (!Number.isFinite(beta) || !Number.isFinite(gamma)) return;
-    // Keep the initial holding angle neutral, even when the phone is nearly upright.
-    const angle = screen.orientation?.angle ?? window.orientation ?? 0;
-    if (!neutral || neutral.angle !== angle) neutral = { beta, gamma, angle };
-    const radians = angle * Math.PI / 180;
-    const roll = ((gamma - neutral.gamma + 270) % 180) - 90;
-    const pitch = ((beta - neutral.beta + 540) % 360) - 180;
-    const axis = degrees => Math.sign(degrees) * Math.min(1, Math.max(0, Math.abs(degrees) - 1) / 17);
-    const x = axis(roll * Math.cos(radians) + pitch * Math.sin(radians));
-    const y = axis(pitch * Math.cos(radians) - roll * Math.sin(radians));
-    if (x || y) applyTilt(x, y, 4);
-    else resetTilt();
-  }
-
-  function syncMotion() {
-    const eligible = mobileTilt.matches && orientation && !document.hidden;
-    motionButton.hidden = !eligible || permission !== 'prompt';
-    window.removeEventListener('deviceorientation', followPhone);
-    calibrate();
-    if (eligible && permission === 'granted') {
-      window.addEventListener('deviceorientation', followPhone);
-    }
-  }
-  motionButton.addEventListener('click', async () => {
-    try {
-      permission = await orientation.requestPermission();
-    } catch {
-      permission = 'denied';
-    }
-    syncMotion();
-  });
-  mobileTilt.addEventListener('change', syncMotion);
-  document.addEventListener('visibilitychange', syncMotion);
-  screen.orientation?.addEventListener('change', calibrate);
-  window.addEventListener('orientationchange', calibrate);
-  syncMotion();
 
   function showBio(visible) {
     closeContact();
