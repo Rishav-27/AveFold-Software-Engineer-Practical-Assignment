@@ -1430,8 +1430,7 @@
   updateTheme();
   systemTheme.addEventListener('change', updateTheme);
 
-  // Two damped impacts: the catch releasing, then the switch seating.
-  let audioContext, clickBuffer;
+  let audioContext, clickBuffer, softOutput;
   function prepareAudio() {
     try {
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -1439,25 +1438,28 @@
       if (!audioContext || audioContext.state === 'closed') {
         audioContext = new Audio({ latencyHint: 'interactive' });
         clickBuffer = null;
+        // Keep the delicate midrange and trim both rumble and sharp treble.
+        softOutput = audioContext.createBiquadFilter();
+        softOutput.type = 'highpass';
+        softOutput.frequency.value = 850;
+        softOutput.Q.value = -3;
+        const treble = audioContext.createBiquadFilter();
+        treble.type = 'lowpass';
+        treble.frequency.value = 1800;
+        treble.Q.value = -3;
+        softOutput.connect(treble).connect(audioContext.destination);
       }
       if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
       if (clickBuffer) return;
       const rate = audioContext.sampleRate;
-      clickBuffer = audioContext.createBuffer(1, Math.ceil(rate * .095), rate);
+      // A single short tick with a rounded onset and no low resonances.
+      clickBuffer = audioContext.createBuffer(1, Math.ceil(rate * .024), rate);
       const data = clickBuffer.getChannelData(0);
-      for (const [delay, level, pitch] of [[0, .115, 1], [.019, .069, .74]]) {
-        let noise = 0;
-        const start = Math.round(delay * rate);
-        for (let i = start; i < data.length; i++) {
-          const t = (i - start) / rate;
-          const phase = 2 * Math.PI * pitch * t;
-          noise += (Math.random() * 2 - 1 - noise) * (1 - Math.exp(-24500 / rate));
-          const snap = 1.5 * noise * Math.exp(-540 * t);
-          const ring = .58 * Math.sin(1870 * phase) * Math.exp(-245 * t)
-                     + .42 * Math.sin(740 * phase) * Math.exp(-145 * t)
-                     + .28 * Math.sin(315 * phase) * Math.exp(-94 * t);
-          data[i] += level * (snap + ring) * Math.min(1, t * 5000);
-        }
+      for (let i = 0; i < data.length; i++) {
+        const t = i / rate;
+        const tick = .0028 * Math.sin(2 * Math.PI * 1450 * t);
+        const air = .006 * (Math.random() * 2 - 1);
+        data[i] = (tick + air) * (1 - Math.exp(-2000 * t)) * Math.exp(-360 * t);
       }
     } catch { /* Audio may be unavailable in a restricted browser. */ }
   }
@@ -1473,25 +1475,20 @@
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       sound.buffer = noise;
 
-      // A soft rush with a brief higher rustle as the card turns edge-on.
+      // One muted swell, slightly quieter on the return flip.
       const band = ctx.createBiquadFilter();
       const volume = ctx.createGain();
       const start = ctx.currentTime + .035;
       band.type = 'bandpass';
       band.Q.value = .85;
-      band.frequency.setValueAtTime(reverse ? 740 : 650, start);
-      band.frequency.exponentialRampToValueAtTime(2400, start + (reverse ? .24 : .21));
-      band.frequency.exponentialRampToValueAtTime(reverse ? 650 : 740, start + .45);
-      const envelope = [[.18, .018], [.22, .012], [.25, .016]];
+      const peak = start + (reverse ? .24 : .21);
+      band.frequency.setValueAtTime(reverse ? 1100 : 950, start);
+      band.frequency.exponentialRampToValueAtTime(1550, peak);
+      band.frequency.exponentialRampToValueAtTime(reverse ? 950 : 1100, start + .45);
       volume.gain.setValueAtTime(0, start);
-      if (reverse) envelope.reverse();
-      for (const [time, level] of envelope) {
-        volume.gain.linearRampToValueAtTime(
-          reverse ? level * .75 : level, start + (reverse ? .45 - time : time)
-        );
-      }
+      volume.gain.linearRampToValueAtTime(reverse ? .00105 : .0014, peak);
       volume.gain.linearRampToValueAtTime(0, start + .45);
-      sound.connect(band).connect(volume).connect(ctx.destination);
+      sound.connect(band).connect(volume).connect(softOutput);
       sound.start(start);
     } catch { /* The card still flips when audio is unavailable. */ }
   }
@@ -1502,7 +1499,7 @@
     try {
       const hit = audioContext.createBufferSource();
       hit.buffer = clickBuffer;
-      hit.connect(audioContext.destination);
+      hit.connect(softOutput);
       hit.start();
     } catch { /* Keep the switch functional even if sound is blocked. */ }
   }
