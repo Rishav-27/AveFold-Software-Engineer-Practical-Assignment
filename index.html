@@ -348,10 +348,9 @@
     top: 24px;
     left: calc(50% - 2px);
     width: 4px;
-    height: calc(100% - 41px + var(--pull, 0px));
+    height: calc(100% - 41px);
     transform-origin: 50% 0;
-    transition: height .38s cubic-bezier(.22,.8,.27,1);
-    pointer-events: none;
+    pointer-events: auto;
     background:
       radial-gradient(circle at 45% 47%, #fffbea 5%, #eac785 24%, #9b703f 46%, #63482c 55%, transparent 60%) center bottom / 4px 5px repeat-y,
       linear-gradient(#bf955c, #99713d) center / 1px 100% no-repeat;
@@ -379,18 +378,8 @@
     box-shadow: inset 0 -1px 1px #ffdfa880, 0 2px 3px #26172529;
   }
   #cord.dragging { cursor: grabbing }
-  #cord.dragging .chain { transition: none }
-  /* A horizontal sway keeps the vertical return strictly monotonic. */
-  @keyframes sway {
-    0%, 100% { transform: skewX(0) }
-    22% { transform: skewX(3deg) }
-    50% { transform: skewX(-2deg) }
-    76% { transform: skewX(.8deg) }
-  }
-  #cord.released .chain { animation: sway .8s ease-in-out }
   @media (prefers-reduced-motion: reduce) {
-    .chain, #cord-hint, .lamp::before, .diffuser { transition: none }
-    #cord.released .chain { animation: none }
+    #cord-hint, .lamp::before, .diffuser { transition: none }
   }
   .flip {
     position: absolute;
@@ -702,7 +691,6 @@
     body::before { position: absolute }
     :root { --lamp-right: max(10px, env(safe-area-inset-right)) }
     .lamp { position: absolute; --length: 34px }
-    .chain { height: calc(100% - 41px + min(32px, var(--pull, 0px))) }
     .flip { --offset: 12px }
   }
   @media (max-width: 365px) {
@@ -1553,7 +1541,41 @@
     if (event.key === 'Escape') lamp.classList.add('dismissed');
   });
 
+  const chain = cord.querySelector('.chain');
   const threshold = 32;
+  let restLength, swingFrame;
+  let offsetX = 0, offsetY = 0;
+
+  function positionChain(x, y) {
+    offsetX = x;
+    offsetY = y;
+    const drop = restLength + y;
+    // Rotate from the socket and extend to the pointer without stretching the beads.
+    chain.style.height = Math.hypot(x, drop) + 'px';
+    chain.style.transform = 'rotate(' + Math.atan2(-x, drop) + 'rad)';
+  }
+
+  function settleChain() {
+    const x = offsetX, y = offsetY;
+    const start = performance.now();
+    function reset() {
+      offsetX = offsetY = 0;
+      chain.style.removeProperty('height');
+      chain.style.removeProperty('transform');
+    }
+    function settle(now) {
+      const t = Math.max(0, (now - start) / 800);
+      if (t >= 1) return reset();
+      // Dampen the sideways swing while the vertical pull returns monotonically.
+      const angle = t * Math.PI * 4;
+      const sway = x * Math.cos(angle) + Math.min(7, y * .2) * Math.sin(angle);
+      positionChain(sway * (1 - t) ** 4, y * Math.max(0, 1 - 2 * t) ** 3);
+      swingFrame = requestAnimationFrame(settle);
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || (!x && !y)) reset();
+    else swingFrame = requestAnimationFrame(settle);
+  }
+
   let drag = null;
   let suppressClick = false;
   cord.addEventListener('pointerdown', event => {
@@ -1562,18 +1584,20 @@
     lamp.classList.remove('preview');
     lamp.classList.add('dismissed');
     suppressClick = false;
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pulled: false };
+    cancelAnimationFrame(swingFrame);
+    if (!chain.style.height) restLength = parseFloat(getComputedStyle(chain).height);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, offsetX, offsetY, pulled: false };
     cord.setPointerCapture(event.pointerId);
-    cord.classList.remove('released');
     cord.classList.add('dragging');
   });
 
   function trackPull(event) {
     if (event.pointerId !== drag?.id) return;
-    const dy = Math.max(0, event.clientY - drag.y);
-    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 6) suppressClick = true;
-    if (dy >= threshold) drag.pulled = true;
-    cord.style.setProperty('--pull', Math.min(84, dy) + 'px');
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 6) suppressClick = true;
+    if (Math.hypot(dx, Math.max(0, dy)) >= threshold) drag.pulled = true;
+    positionChain(drag.offsetX + dx, Math.max(0, drag.offsetY + dy));
   }
   cord.addEventListener('pointermove', trackPull);
 
@@ -1584,8 +1608,7 @@
     const toggle = completed && drag.pulled;
     drag = null;
     cord.classList.remove('dragging');
-    if (completed) cord.classList.add('released');
-    cord.style.removeProperty('--pull');
+    settleChain();
     if (toggle) switchTheme();
   }
   cord.addEventListener('pointerup', release);
